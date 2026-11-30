@@ -293,12 +293,37 @@ class TuyaBLEProtocolParseMixin(TuyaBLEProtocolSendMixin):
         """Dispatch an incoming command or response to its handler."""
         expected = self._input_expected_codes.get(response_to)
         if expected is not None and expected != code:
-            raise TuyaBLEDataFormatError()
+            if not self._is_status_result_under_dps_code(expected, code, data):
+                raise TuyaBLEDataFormatError()
+            _LOGGER.debug(
+                "%s: Treating %s reply to #%s as its %s result",
+                self.address,
+                code.name,
+                response_to,
+                expected.name,
+            )
+            code = expected
         header = self._v4_write_headers.get(response_to)
         if header is not None and data[:5] != header:
             raise TuyaBLEDataFormatError()
         result = self._dispatch_command(code, seq_num, data)
         self._resolve_expected_response(response_to, result)
+
+    @staticmethod
+    def _is_status_result_under_dps_code(
+        expected: TuyaBLECode, code: TuyaBLECode, data: bytes
+    ) -> bool:
+        """Return whether a status reply arrived under the DP write code.
+
+        The SGS01 plant sensor (gvygg3m8, firmware 9.3, protocol 3.1) answers
+        FUN_SENDER_DEVICE_STATUS with FUN_SENDER_DPS and a one-byte result.
+        Rejecting it leaves the status request to time out and drop the link.
+        """
+        return (
+            expected == TuyaBLECode.FUN_SENDER_DEVICE_STATUS
+            and code == TuyaBLECode.FUN_SENDER_DPS
+            and len(data) == 1
+        )
 
     def _dispatch_command(self, code: TuyaBLECode, seq_num: int, data: bytes) -> int:
         """Dispatch an incoming command to its handler. Returns result code."""
